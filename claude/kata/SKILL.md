@@ -31,18 +31,19 @@ workflow, including its branch, commit, PR, merge, and verification defaults.
 
 ## Prerequisites (check once per workspace)
 
-- **kata must be installed and initialized.** Run a cheap probe such as
-  `kata list --limit 1`. If it reports something like
-  `no .kata.toml ancestor and no git ancestor`, the workspace is not bound — run
-  **Phase 0 setup** (below) or tell the user to. Never invent a project name and
-  bind silently.
-- **Run from the workspace.** kata resolves the project from the cwd; use
-  `--workspace <path>` only to override. Add `--project <name>` for
-  cross-project operations.
-- **Use `--json` whenever you parse output.** Human output is for display only.
-- The author is `$KATA_AUTHOR > $USER > git user.name`; check with `kata whoami`.
-- Issue refs are short ids derived from a ULID (e.g. `abc4`); cross-project form
-  is `kata#abc4`. Legacy numeric refs do not work.
+- Check `kata --version` and probe with `kata list --limit 1 --agent`. For an
+  unregistered alias or missing binding, use Phase 0 when setup is requested.
+  For connection errors, run `kata daemon diagnose --json`. Preserve workspace
+  overrides and use `kata daemon recover` for a stopped local profile.
+- Run from the workspace or pass `--workspace <path>`. Without a binding,
+  target a known project with `--project <name>` or a qualified issue ref
+  (`project#abc4`). Short IDs and full ULIDs work. Legacy numbers don't.
+- Prefer `--agent` for ordinary reads and writes. Use `--json` for scripts and
+  complete structured records. Check `kata cli search "<task>"` and command
+  help for version-specific flags.
+- Check `kata whoami --agent`. A daemon-authenticated actor can override
+  `--as`, `KATA_AUTHOR`, `USER`, and Git identity. In a swarm, preserve
+  launcher-provided `KATA_TEAMMATE` for attribution. It doesn't confer ownership.
 
 ---
 
@@ -53,7 +54,7 @@ with kata. Invoking it also pulls this whole skill into context, so it doubles
 as "load the kata workflow for this session."
 
 1. **Ensure a git repo exists.** The workflow bottoms out in git — `kata init`
-   writes a *committed* `.kata.toml` and edits `.gitignore`, kata auto-names the
+   writes a trackable `.kata.toml` and edits `.gitignore`, kata auto-names the
    project from a git remote, and Phase 3 finishes work with commits/branch
    merges. Check with `git rev-parse --is-inside-work-tree`:
    - **Already inside a repo** (including a parent directory) → leave it as is.
@@ -62,25 +63,18 @@ as "load the kata workflow for this session."
      root. Never create a repo silently, and never nest a new repo inside an
      existing one. A fresh repo has no remote, so kata can't auto-derive a name —
      you'll pass `--project` in step 3.
-2. **Check whether kata is already bound.** If a `.kata.toml` exists in the
-   workspace (or `kata list --limit 1` succeeds), it's already initialized —
-   report the current project (`kata projects list` / `kata whoami`) and stop.
-   Do **not** re-bind unless the user explicitly asks to rebind, in which case
-   use `kata init --replace` (or `--reassign` to move an existing alias).
-3. **Initialize kata.** Run `kata init`. This writes a committed `.kata.toml` and
-   adds `.kata.local.toml` to `.gitignore`.
-   - kata derives the project name from a **git remote** when one exists.
-   - If there's **no git remote** (or the user wants a specific name), pass it
-     explicitly: `kata init --project <name>`. Confirm the name with the user
-     rather than guessing when it can't be derived.
-4. **Confirm.** Show the resulting binding and note that the kata workflow is now
-   active — from here, planning/implementing/finishing follow Phases 1–3.
-
-```bash
-git rev-parse --is-inside-work-tree 2>/dev/null || git init   # only if no repo
-kata init                       # auto-name from git remote
-kata init --project my-service  # explicit name (no remote, or override)
-```
+2. **Check existing bindings.** Inspect any ancestor `.kata.toml` and the
+   probe result. A successful lookup can use a Git alias alone. Report the
+   resolved project and stop if already linked. Resolve conflicting bindings
+   before proceeding. Reserve `--replace` and alias `--reassign` for explicit
+   requests to change an existing binding.
+3. **Initialize** with `kata init --agent` to derive the name from a Git remote.
+   Use `kata init --project <name> --agent` for an explicit name. Ask for the
+   name if none can be derived. Review the resulting trackable `.kata.toml`
+   and the `.gitignore` entry for private `.kata.local.toml`.
+4. **Confirm** with `kata list --limit 1 --agent` and report the binding.
+   If project hooks are requested, preview the contract and attention hooks
+   with `kata agent-hook install claude --local --dry`. Omit `--dry` to apply.
 
 ---
 
@@ -148,26 +142,27 @@ Always search existing tickets first — both to avoid duplicates and to recover
 context that previous implementation cycles left behind:
 
 ```bash
-kata search "login race" --json
-kata search --project foo "auth refactor" --json
+kata search "login race" --agent
+kata search --project foo "auth refactor" --status open --agent
 ```
 
-Read promising hits with `kata show <ref> --json`. Prefer updating an existing
-ticket (comment, label, edit relationships) over creating a near-duplicate.
+Search open and closed work by default. Try fewer distinctive terms if a
+lexical search misses, since every word must match. Read promising hits with
+`kata show <ref> --agent`. Reuse a matching issue. Link distinct related hits
+via `--parent` or `--related`. Inspect look-alike refusals before using
+`--force-new` for genuinely different work.
 
 ### 3. Create one ticket per work item
 
 ```bash
-kata create "<title>" \
-  --body-file <file>  `# or --body "..."` \
-  --idempotency-key "<stable-unique-key>" \
-  --json
+kata create "<title>" --body-file story.md \
+  --idempotency-key "<stable-unique-key>" --agent
 ```
 
-- Always pass a stable `--idempotency-key` so retries are safe (e.g.
-  `auth-login-race-2026-06-16`).
-- Set `--priority 0..4` (0 = highest) when it matters; `--label` for taxonomy;
-  `--owner` if known.
+- Reuse the key and identical fields on retries within seven days.
+- Use `--priority 0..4` (0 highest), or `--priority none` to override a client
+  default. Use `--label` at creation and `kata label add` or `kata label rm` afterward.
+  Set `--owner` only for an intended assignment.
 
 **Top-level tickets are feature-oriented user stories, not dev tasks.** Each
 top-level ticket body uses a Mike Cohn user story plus Gherkin acceptance
@@ -185,7 +180,14 @@ Relationships are flags on `create`/`edit`, framed from the operating issue's PO
 - `--related <ref>` — useful context, no ordering.
 
 `kata ready` depends on `blocked-by` being accurate, so wire up dependencies as
-you create tickets.
+you create tickets. Read the current parent before using `--remove-parent <ref>`
+because the reference must match.
+
+For requested deferrals, `kata schedule <ref> <date-or-time>` parks work until
+then. `kata deadline <ref> <date-or-time>` sets a due date without parking it.
+Pass `-` to clear either. For indefinite deferral use
+`kata meta set <ref> someday true --json-value` and resume with
+`kata meta unset <ref> someday`.
 
 ### 5. Write tickets that onboard a fresh session
 
@@ -263,7 +265,7 @@ By default, dispatch each ticket to a fresh foreground `kata-ticket-worker`
 subagent and wait before starting the next. Give it only the ticket reference
 and workspace path. This installed agent preloads the kata skill and has a
 `maxTurns` limit; its partial result is a handoff, not a reason to resume that
-agent. If it stops with work remaining, inspect the latest ticket handoff, then
+agent. If actionable work remains, inspect the latest ticket handoff, then
 start a **new** worker for the same ticket. If there is no handoff, have that
 worker inspect the working tree. Never pass an old worker's transcript to its
 replacement. If the agent is unavailable, use a fresh general-purpose subagent
@@ -287,11 +289,18 @@ inside a worker.
    closed, report its status rather than reopening it automatically. If it is
    a parent with open children, report that it is not yet ready for parent
    completion; do not expand the assignment to its children.
-2. Check dependencies and ownership, then claim the ticket with `kata assign
-   <ref> <actor>` using the actor from `kata whoami` unless already assigned to
-   that actor. Do not take over another agent's active work or implement
-   prerequisite tickets implicitly. Follow repository branch/PR rules wherever
-   they override Phase 3's defaults.
+2. Check blockers, deferrals, and `kata status <ref> --agent` for the owner,
+   hold, and effective actor. Skip other workers' claims and unmet prerequisites.
+   For unowned work run `kata claim <ref> --if-unowned --ttl 2h --agent`.
+   Recheck status on conflict. Never force a takeover. A shared actor alone
+   doesn't prove this session owns the work. Resume a confirmed handoff or
+   assignment and renew your timed claim before expiry with
+   `kata claim <ref> --ttl 2h --agent`. Recheck ownership after interruption.
+   An expired timed claim can surface as `needs-human`. Inspect the handoff
+   and working tree before reclaiming available work.
+   On watched work set `work.attention` to `ok` while active and record
+   `work.branch` for branch work. Only update your own open ticket's work
+   metadata. Follow repository branch and PR rules.
 3. Complete the implementation and the ticket's verification plan. Favor simple
    designs, remove superseded code and tests while preserving still-required
    assertions, and avoid unrelated changes. Verify actual behavior at the
@@ -305,13 +314,11 @@ inside a worker.
 4. Before declaring a blocker, finish all implementation and verification that
    can proceed independently of the missing input. If hardware verification,
    user acceptance, or another prerequisite remains, leave the ticket open,
-   record completed work and evidence plus exactly what remains, and mark it
-   blocked and release ownership with `kata unassign` when appropriate. Do not
-   claim an unverified outcome or stop useful independent work merely because
-   final acceptance requires the user.
+   record completed work and evidence, and follow Phase 3's handoff steps.
+   Do not claim an unverified outcome.
 5. If stopping before completion for a worker limit, usage interruption, or
    other recoverable reason, leave the ticket open. Record or update the
-   handoff in a kata comment and release ownership unless another active worker
+   handoff per Phase 3 and release ownership unless another active worker
    is taking over immediately. This is partial work, not a user blocker; do
    not add the `blocked` label merely to remove it from `kata ready`.
 6. Otherwise, finish the repository's delivery workflow and close with typed
@@ -342,9 +349,9 @@ its goal evaluator confirms the condition.
 **Command to present to the user (replace `[MODE]` with the selected mode):**
 
 ```
-/goal Work the kata backlog to empty. Each turn, run `kata ready --json` and choose one actionable ticket, descending to a ready child when a parent has open children. [MODE] After the ticket, inspect its recorded state and repeat with the latest `kata ready --json`. Stop when the list is empty or every remaining ready ticket is blocked pending an action from me. Print the final `kata ready --json` output.
+/goal Work the ready kata backlog. Each turn, follow the skill’s backlog iteration to choose one actionable ticket, descending to a ready child when needed. [MODE] After the ticket, inspect its recorded state and repeat with the latest `kata ready --json`. Audit the unfiltered ready list before stopping. Finish only when the ready list is empty or only user-blocked work and its waiting parents remain. Report other holds as a pause. Print the final `kata ready --json` output.
 
-For each ticket, read its full body, comments, referenced guidance, and repository instructions; follow the kata skill's Ticket procedure, satisfy acceptance criteria, verify, and close with typed evidence. If my input is needed, complete independent work first, record exactly what remains, label the ticket blocked, and release ownership. For partial work, use the ticket's durable handoff and a new worker on the same ticket; never resume a large worker session. If Claude reports a usage limit, stop dispatching until it resets. Do not treat a worker summary alone as proof of completion.
+For each ticket, read its full body, comments, referenced guidance, and repository instructions; follow the kata skill's Ticket procedure, satisfy acceptance criteria, verify, and close with typed evidence. If my input is needed, complete independent work first and follow the skill’s handoff steps for blocked work. In worker mode, resume partial work from the ticket handoff with a new worker on the same ticket; never resume a large worker session. If Claude reports a usage limit, stop dispatching until it resets. Do not treat a worker summary alone as proof of completion.
 ```
 
 Use one of these exact substitutions for `[MODE]`:
@@ -354,29 +361,25 @@ Use one of these exact substitutions for `[MODE]`:
 
 **Backlog iteration:**
 
-1. `kata ready --json` — list open tickets with no open blockers. In the default
-   mode, keep only selection fields in the parent transcript until the final audit.
-2. Select the top actionable ticket. In the default mode, filter `kata show <ref>
-   --json` before it reaches the parent transcript, retaining only status and
-   child references needed for selection; leave full context to the worker.
-3. **If it's a parent with open children, descend — don't implement the parent.**
-   `kata ready` lists a parent story whenever it has no blockers of its own, even
-   though its actual work lives in child tickets. Inspect the `children` array
-   from `kata show <ref> --json`: if any child is still open, leave the parent
-   and work a ready child instead (children surface in `kata ready` as their own
-   blockers clear). Only close the parent once **all** its children are closed —
-   the daemon refuses a parent-close while open children remain. Closing the last
-   child makes the parent the natural next pick. At parent completion, the
-   ticket implementer reviews child evidence against the combined behavior and
-   verifies remaining integration risks. It reruns checks when later changes
-   invalidate evidence or a required gate calls for it.
+1. Use `kata next --unowned --no-label blocked --agent` for the highest-priority
+   candidate. For alternatives use `kata ready --unowned --no-label blocked --json`
+   (recently updated first). Open blockers, future schedules, and `someday`
+   exclude work from both commands. A deadline or label alone doesn't.
+2. Check for pending review, open PRs and unresolved handoffs before dispatch.
+   In default mode filter `kata show <ref> --json` to selection fields including
+   status, labels, work metadata, and children. Leave full context to the worker.
+3. Parent links don't gate readiness. If a parent has open children, choose a
+   ready, available child or move to another candidate. The daemon refuses
+   parent closure until all children close. Then review child evidence against
+   the combined behavior and verify remaining integration risks. Rerun checks
+   when later changes invalidate evidence or a required gate calls for it.
 4. In default mode, dispatch the selected ticket to a new foreground
    `kata-ticket-worker` subagent; give it the reference and workspace path.
    Wait for its result before dispatching another worker. With `--inline`, follow **Ticket
    procedure** in this conversation. Workers sharing a checkout must not edit
    in parallel.
 5. Check the recorded status with `kata show <ref> --json`, filtered in default
-   mode. If the worker returned partial work, read its latest handoff comment
+   mode. If the worker returned actionable partial work, read its latest handoff comment
    and dispatch a fresh worker for the **same** ticket; never resume its session.
    If it stopped abruptly without a handoff, have the fresh worker reconstruct
    progress from the ticket and working tree before changing code. If Claude
@@ -385,8 +388,11 @@ Use one of these exact substitutions for `[MODE]`:
    report the obstacle and leave the ticket open; do not claim goal completion.
    Keep only a short outcome in the parent transcript. Re-run `kata ready
    --json` after each completed or blocked ticket.
-6. Stop when `kata ready` yields only blocked-on-user tickets (or parents whose
-   only open children are themselves blocked on you), or is empty.
+6. Audit `kata ready --json` without filters, including owned tickets and
+   blocked labels. Resume confirmed handoffs and recheck stale holds. Remove
+   a resolved blocker with `kata label rm <ref> blocked --agent` when appropriate.
+   Finish when empty or only user-blocked work and its waiting parents remain.
+   If only other workers' claims or external waits remain, report a pause.
 
 > The user's original framing for this loop: *"Iterate over new kata tickets
 > ready for work using `kata ready` and perform work necessary to close them
@@ -398,12 +404,9 @@ Use one of these exact substitutions for `[MODE]`:
 
 ## Phase 3 — Finishing tickets
 
-Do this as each ticket's work is verified — **close eagerly, not in one batch at
-the end**. In kata 0.18.0, sibling-close burst throttling is disabled by
-default. A daemon operator can enable it with `[close.throttle] enabled = true`;
-the default burst window is then 60 seconds. Check the daemon's configuration
-if a close is refused for throttling. The parent-completeness, substantive
-message, and evidence requirements still apply.
+Close each ticket as soon as delivery and verification are complete. If the
+daemon enforces optional sibling-close throttling, respect the refusal and
+retry when eligible.
 
 ### 1. Land the code
 
@@ -446,25 +449,42 @@ and required gates allow it. Eager closure means closing once sufficient
 verification is complete, not inventing a fresh full-regression gate per ticket.
 
 ```bash
-kata close <ref> --done \
-  --message "<substantive prose: scope + how it was verified>" \
-  --commit <sha>          # or --pr <url>, --test "<cmd>", --reviewed <path>
+kata close <ref> --done --message "<scope and verification, at least 40 characters>" \
+  --commit <sha> --test "<command>" --idempotency-key "<stable-close-key>" --agent
 ```
 
-If the work is **not** done, do not close — label and comment instead:
+If the PR is still open, follow the handoff below. For a merged PR include `--pr <url>`.
+Repeat evidence flags as needed. Use `--dry` to validate and reuse the same key for an identical retry after a lost
+response. For a completed audit requiring no changes use `--audit-no-change`
+with a 40+ character message, `--reviewed <path>` and
+`--evidence "no-change-audit:<finding>"`.
+
+### 3. Hand off unfinished work and preserve findings
+
+An open, unmerged PR keeps the ticket open. Store its URL with
+`kata meta set <ref> work.pr_url <url> --agent`. Before stopping unfinished
+work, record live status on the open ticket. Use `needs-human` for input or
+review, `stuck` for an obstacle, and `ok` for an active continuation.
 
 ```bash
-kata edit <ref> --label needs-review
-kata comment <ref> --body "what was attempted, what remains"
+kata meta set <ref> work.attention needs-human --agent
+kata meta set <ref> work.attention_msg "<what remains and who can act>" --agent
+kata label add <ref> needs-review --agent
 ```
 
-### 3. Capture context
+Add `kata label add <ref> blocked --agent` for a real blocker. Release your
+claim with `kata unassign <ref> --expect-owner <your-actor> --agent` after
+checking status, unless handing directly to a continuing worker. Bare
+`unassign` can clear someone else's claim.
 
-If the work surfaced important context worth preserving (decisions, gotchas,
-follow-on implications), add it as a **comment on the relevant closed ticket**:
+Comment only for durable findings, decisions, evidence or handoffs. Use a
+quoted heredoc to preserve shell metacharacters. Add `--reply c:<id>` for a
+specific thread. Correct your own comment with `kata comment edit`.
 
 ```bash
-kata comment <ref> --body "<context for future sessions>"
+kata comment <ref> --body-stdin --agent <<'EOF'
+<finding or checkpoint, verification results and next action>
+EOF
 ```
 
 ### 4. File follow-up tickets
@@ -472,22 +492,3 @@ kata comment <ref> --body "<context for future sessions>"
 If the work uncovered **other major work outside this work item**, create new
 tickets for it (go back to Phase 1 for those). Link them with `--related <ref>`
 to the ticket that surfaced them. Don't silently scope-creep the current ticket.
-
----
-
-## Command cheat sheet
-
-| Need | Command |
-| --- | --- |
-| Refresh kata's own rules | `kata quickstart` |
-| Bind a workspace (`/kata init`) | `kata init` · `kata init --project <name>` |
-| Confirm init / actor | `kata list --limit 1` · `kata whoami` |
-| Find prior work/context | `kata search "<query>" --json` |
-| Read a ticket | `kata show <ref> --json` |
-| Create a ticket | `kata create "<title>" --body-file <f> --idempotency-key <k> --json` |
-| Next actionable work | `kata ready --json` |
-| Claim a ticket | `kata assign <ref> <your-actor>` |
-| Add context | `kata comment <ref> --body "..."` |
-| Relationships / labels / priority | `kata edit <ref> --blocked-by <ref> --label <l> --priority <0-4>` |
-| Close (done) | `kata close <ref> --done --message "..." --commit <sha>` |
-| Block + release | `kata edit <ref> --label blocked` · `kata unassign <ref> --comment "blocked on: ..."` |

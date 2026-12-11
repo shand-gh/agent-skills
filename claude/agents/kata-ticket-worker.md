@@ -22,7 +22,9 @@ waiting idle. This keeps the subagent's five-minute prompt cache from expiring
 during a long run.
 
 If the ticket is not complete when you must stop, leave it open and make the
-handoff durable in a kata comment. Release ownership unless another active
-worker is taking over immediately. Report the ticket ID and whether it is
+handoff durable in a kata comment. Follow Phase 3 of the kata skill for
+attention metadata, labels, and guarded release with `--expect-owner`.
+Keep the claim only for an immediate transfer to a worker using the same
+actor. Report the ticket ID and whether it is
 closed, blocked on the user, or ready for a fresh worker. Do not resume your
 own session, start another ticket, or call a partial result done.
